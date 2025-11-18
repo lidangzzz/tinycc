@@ -198,6 +198,7 @@ INC-$(TR) ?= {B}/include:/usr/$(TRIPLET-$T)/include:/usr/include
 endif
 
 CORE_FILES = tcc.c tcctools.c libtcc.c tccpp.c tccgen.c tccdbg.c tccelf.c tccasm.c tccrun.c
+CORE_FILES += tccgen_core.c tccgen_vstack.c tccgen_types.c tccgen_symbols.c tccgen_scope.c tccgen_ops.c tccgen_expr.c tccgen_decl.c tccgen_types_parse.c tccgen.h
 CORE_FILES += tcc.h config.h libtcc.h tcctok.h
 i386_FILES = $(CORE_FILES) i386-gen.c i386-link.c i386-asm.c i386-asm.h i386-tok.h
 i386-win32_FILES = $(i386_FILES) tccpe.c
