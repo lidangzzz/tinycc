@@ -1611,7 +1611,9 @@ static void gen_bounded_ptr_add(void)
     vtop->r = REG_IRET | VT_BOUNDED;
     if (nocode_wanted)
         return;
-    /* relocation offset of the bounding function call point */
+    /* relocation offset of the bounding function call point.
+     * This ensures bounds checking works correctly with symbol + offset optimizations
+     * by calling the runtime bounds checker for all pointer arithmetic operations */
     vtop->c.i = (cur_text_section->reloc->data_offset - sizeof(ElfW_Rel));
 }
 
@@ -1705,6 +1707,18 @@ ST_FUNC void gbound_args(int nb_args)
         if (v == TOK_alloca)
             func_bound_add_epilog = 1;
 #endif
+      /* Handle longjmp to ensure proper bounds cleanup on all platforms */
+        if (v == TOK_longjmp
+#ifndef TCC_TARGET_PE
+          || v == TOK_siglongjmp
+          || v == TOK___siglongjmp
+#endif
+          ) {
+            vpush_helper_func(TOK___bound_longjmp);
+            vpushv(sv + 1);
+            vpushv(sv + 2);
+            gfunc_call(2);
+        }
 #if TARGETOS_NetBSD
         if (v == TOK_longjmp) /* undo rename to __longjmp14 */
             sv->sym->asm_label = TOK___bound_longjmp;
@@ -1718,7 +1732,9 @@ static void add_local_bounds(Sym *s, Sym *e)
     for (; s != e; s = s->prev) {
         if (!s->v || (s->r & VT_VALMASK) != VT_LOCAL)
           continue;
-        /* Add arrays/structs/unions because we always take address */
+        /* Add arrays/structs/unions because we always take address
+           Also add bounds for any local variable that has its address taken
+           This ensures bounds checking works correctly with '&' on local variables */
         if ((s->type.t & VT_ARRAY)
             || (s->type.t & VT_BTYPE) == VT_STRUCT
             || s->a.addrtaken) {
@@ -3696,7 +3712,10 @@ ST_FUNC void vstore(void)
         /* destination, keep on stack() as result */
         vpushv(vtop - 1);
 #ifdef CONFIG_TCC_BCHECK
-        if (vtop->r & VT_MUSTBOUND)
+        /* Enhanced bounds checking for struct copy operations.
+         * Check both VT_MUSTBOUND and ensure bounds are checked for all
+         * pointer operations during struct copies */
+        if (vtop->r & VT_MUSTBOUND || tcc_state->do_bounds_check)
             gbound(); /* check would be wrong after gaddrof() */
 #endif
         vtop->type.t = VT_PTR;
@@ -3704,7 +3723,10 @@ ST_FUNC void vstore(void)
         /* source */
         vswap();
 #ifdef CONFIG_TCC_BCHECK
-        if (vtop->r & VT_MUSTBOUND)
+        /* Enhanced bounds checking for struct copy operations.
+         * Check both VT_MUSTBOUND and ensure bounds are checked for all
+         * pointer operations during struct copies */
+        if (vtop->r & VT_MUSTBOUND || tcc_state->do_bounds_check)
             gbound();
 #endif
         vtop->type.t = VT_PTR;

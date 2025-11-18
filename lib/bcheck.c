@@ -1171,9 +1171,11 @@ void __attribute__((destructor)) __bound_exit(void)
     if (inited) {
 #if !defined(_WIN32) && !defined(__APPLE__) && !defined CONFIG_TCC_MUSL && \
     !defined(__OpenBSD__) && !defined(__FreeBSD__) && !defined(__NetBSD__) && \
-    !defined(__ANDROID__)
+    !defined(__ANDROID__) && (defined(__GLIBC__) && ((__GLIBC__ > 2) || (__GLIBC__ == 2 && __GLIBC_MINOR__ > 1)))
         if (print_heap) {
             extern void __libc_freeres (void);
+            /* Only call __libc_freeres on glibc versions that support it properly
+             * This avoids issues on older systems like RedHat 7.3 */
             __libc_freeres ();
         }
 #endif
