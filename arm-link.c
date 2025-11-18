@@ -435,6 +435,60 @@ ST_FUNC void relocate(TCCState *s1, ElfW_Rel *rel, int type, unsigned char *ptr,
 #endif
             /* do nothing */
             return;
+        case R_ARM_BASE_PREL:
+            /* Base relative relocation */
+            add32le(ptr, val - addr);
+            return;
+        case R_ARM_CALL:
+        case R_ARM_JUMP24:
+            /* 24-bit branch relocation with thumb bit handling */
+            {
+                int x = (val - addr - 8) >> 2;
+                if (x >= 0x800000 || x < -0x800000) {
+                    tcc_error("branch relocation out of range");
+                }
+                write32le(ptr, (read32le(ptr) & 0xFF000000) | (x & 0xFFFFFF));
+            }
+            return;
+        case R_ARM_PREL31:
+            /* 31-bit PC-relative relocation */
+            {
+                int x = val - addr;
+                if (x >= 0x40000000 || x < -0x40000000) {
+                    tcc_error("PREL31 relocation out of range");
+                }
+                write32le(ptr, (read32le(ptr) & 0x80000000) | (x & 0x7FFFFFFF));
+            }
+            return;
+        case R_ARM_MOVW_ABS_NC:
+        case R_ARM_MOVT_ABS:
+            /* MOVW/MOVT immediate relocation - split 32-bit value */
+            {
+                uint32_t x = (uint32_t)val;
+                if (type == R_ARM_MOVW_ABS_NC) {
+                    /* Lower 16 bits */
+                    x = ((x & 0xF000) << 4) | (x & 0x0FFF);
+                } else {
+                    /* Upper 16 bits */
+                    x = ((x >> 16) & 0xF000) | ((x >> 12) & 0x0FFF);
+                }
+                write32le(ptr, (read32le(ptr) & 0xFFF0F000) | x);
+            }
+            return;
+        case R_ARM_THM_CALL:
+        case R_ARM_THM_JUMP24:
+            /* Thumb-2 24-bit branch relocation */
+            {
+                int x = (val - addr - 4) >> 1;
+                if (x >= 0x400000 || x < -0x400000) {
+                    tcc_error("Thumb branch relocation out of range");
+                }
+                uint32_t insn = read32le(ptr);
+                uint32_t hi = (insn & 0xF800) | ((x >> 11) & 0x7FF);
+                uint32_t lo = (insn & 0xF8000000) | ((x & 0x7FF) << 16);
+                write32le(ptr, hi | (lo >> 16) | (lo & 0xFFFF) << 16);
+            }
+            return;
         default:
             fprintf(stderr,"FIXME: handle reloc type %d at %x [%p] to %x\n",
                 type, (unsigned)addr, ptr, (unsigned)val);

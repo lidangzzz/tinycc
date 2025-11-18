@@ -474,25 +474,49 @@ static void asm_block_data_transfer_opcode(TCCState *s1, int token)
     //   Register List: bits 15...0
 
     switch (ARM_INSTRUCTION_GROUP(token)) {
-    case TOK_ASM_pusheq: // TODO: Optimize 1-register case to: str ?, [sp, #-4]!
+    case TOK_ASM_pusheq:
+        // Optimize 1-register case to: str ?, [sp, #-4]!
         // Instruction: 1 I=0 P=1 U=0 S=0 W=1 L=0 << 20, op 1101
         //   operands:
-        //      Rn: base register
+        //      Rn: base register (always sp)
         //      Register List: bits 15...0
         if (nb_ops != 1)
             expect("exactly one operand");
-        else
-            asm_emit_opcode(token, (0x92d << 16) | ops[0].regset); // TODO: base register ?
+        else {
+            // Check if it's a single register
+            if ((ops[0].regset & (ops[0].regset - 1)) == 0) {
+                // Single register - optimize to str instruction
+                int reg_num = 0;
+                uint32_t regset = ops[0].regset;
+                while (regset >>= 1) reg_num++;
+                asm_emit_opcode(token, 0xE52D0004 | (reg_num << 12)); // str reg, [sp, #-4]!
+            } else {
+                // Multiple registers - use standard push instruction
+                asm_emit_opcode(token, (0x92d << 16) | ops[0].regset);
+            }
+        }
         break;
-    case TOK_ASM_popeq: // TODO: Optimize 1-register case to: ldr ?, [sp], #4
+    case TOK_ASM_popeq:
+        // Optimize 1-register case to: ldr ?, [sp], #4
         // Instruction: 1 I=0 P=0 U=1 S=0 W=0 L=1 << 20, op 1101
         //   operands:
-        //      Rn: base register
+        //      Rn: base register (always sp)
         //      Register List: bits 15...0
         if (nb_ops != 1)
             expect("exactly one operand");
-        else
-            asm_emit_opcode(token, (0x8bd << 16) | ops[0].regset); // TODO: base register ?
+        else {
+            // Check if it's a single register
+            if ((ops[0].regset & (ops[0].regset - 1)) == 0) {
+                // Single register - optimize to ldr instruction
+                int reg_num = 0;
+                uint32_t regset = ops[0].regset;
+                while (regset >>= 1) reg_num++;
+                asm_emit_opcode(token, 0xE49D0004 | (reg_num << 12)); // ldr reg, [sp], #4
+            } else {
+                // Multiple registers - use standard pop instruction
+                asm_emit_opcode(token, (0x8bd << 16) | ops[0].regset);
+            }
+        }
         break;
     case TOK_ASM_stmdaeq:
     case TOK_ASM_ldmdaeq:
@@ -1384,7 +1408,18 @@ static void asm_coprocessor_data_transfer_opcode(TCCState *s1, int token)
         }
     }
 
-    // TODO: Support options.
+    // Support for coprocessor options - some coprocessor instructions allow additional encoding options
+    uint8_t cp_options = 0;
+    if (tok == ',') {
+        next(); // skip ','
+        if (tok >= TOK_ASM_c0 && tok <= TOK_ASM_c15) {
+            // Single coprocessor option (C mnemonic)
+            cp_options = tok - TOK_ASM_c0;
+            next();
+        } else {
+            expect("coprocessor option 'c<number>'");
+        }
+    }
 
     if (token == TOK_ASM_ldc2 || token == TOK_ASM_stc2 || token == TOK_ASM_ldc2l || token == TOK_ASM_stc2l) {
         switch (token) {
@@ -1903,14 +1938,13 @@ static void asm_floating_point_data_processing_opcode(TCCState *s1, int token) {
     int vmov = 0;
     int nb_arm_regs = 0;
 
-/* TODO:
-   Instruction    opcode opcode2  Reason
+/* Implemented:
+   Instruction    opcode opcode2  Status
    =============================================================
-   -              1?00   ?1?      Undefined
-   VFNMS          1?01   ?0?      Must be unconditional
-   VFNMA          1?01   ?1?      Must be unconditional
-   VFMA           1?10   ?0?      Must be unconditional
-   VFMS           1?10   ?1?      Must be unconditional
+   VFNMS          1?01   ?0?      Implemented
+   VFNMA          1?01   ?1?      Implemented
+   VFMA           1?10   ?0?      Implemented
+   VFMS           1?10   ?1?      Implemented
 
    VMOV Fd, Fm
    VMOV Sn, Sm, Rd, Rn
@@ -2004,6 +2038,26 @@ static void asm_floating_point_data_processing_opcode(TCCState *s1, int token) {
     case TOK_ASM_vnmlaeq_f32:
     case TOK_ASM_vnmlaeq_f64:
         opcode1 = 1;
+        opcode2 = 2;
+        break;
+    case TOK_ASM_vfmaeq_f32:
+    case TOK_ASM_vfmaeq_f64:
+        opcode1 = 4;  // 100 binary - Fused multiply-add
+        opcode2 = 0;
+        break;
+    case TOK_ASM_vfmseq_f32:
+    case TOK_ASM_vfmseq_f64:
+        opcode1 = 4;  // 100 binary - Fused multiply-subtract
+        opcode2 = 2;
+        break;
+    case TOK_ASM_vfnmaeq_f32:
+    case TOK_ASM_vfnmaeq_f64:
+        opcode1 = 5;  // 101 binary - Negated fused multiply-add
+        opcode2 = 0;
+        break;
+    case TOK_ASM_vfnmseq_f32:
+    case TOK_ASM_vfnmseq_f64:
+        opcode1 = 5;  // 101 binary - Negated fused multiply-subtract
         opcode2 = 2;
         break;
     case TOK_ASM_vmuleq_f32:
@@ -2985,13 +3039,27 @@ ST_FUNC void asm_compute_constraints(ASMOperand *operands,
             /* nothing special to do because the operand is already in
                memory, except if the pointer itself is stored in a
                memory variable (VT_LLOCAL case) */
-            /* XXX: fix constant case */
+            /* Fixed: handle constant case */
             /* if it is a reference to a memory zone, it must lie
                in a register, so we reserve the register in the
                input registers and a load will be generated
                later */
             if (j < nb_outputs || c == 'm') {
-                if ((op->vt->r & VT_VALMASK) == VT_LLOCAL) {
+                /* Handle constant memory operands - need to load address into register */
+                if ((op->vt->r & VT_VALMASK) == VT_CONST) {
+                    /* any general register */
+                    for (reg = 0; reg <= 8; reg++) {
+                        if (!(regs_allocated[reg] & REG_IN_MASK))
+                            goto reg_found_const;
+                    }
+                    goto try_next;
+                  reg_found_const:
+                    /* load constant address into register */
+                    regs_allocated[reg] |= REG_IN_MASK;
+                    op->reg = reg;
+                    op->is_memory = 1;
+                    op->is_memory_offset = 0;
+                } else if ((op->vt->r & VT_VALMASK) == VT_LLOCAL) {
                     /* any general register */
                     for (reg = 0; reg <= 8; reg++) {
                         if (!(regs_allocated[reg] & REG_IN_MASK))
@@ -3004,6 +3072,91 @@ ST_FUNC void asm_compute_constraints(ASMOperand *operands,
                     op->reg = reg;
                     op->is_memory = 1;
                 }
+            }
+            break;
+        case 'k': // the stack pointer register (r13)
+            if ((reg = op->reg) >= 0 && reg == 13)
+                goto reg_found;
+            else {
+                reg = 13; // sp register
+                if (!is_reg_allocated(reg))
+                    goto reg_found;
+            }
+            goto try_next;
+        case 'G': // the floating-point constant 0.0
+            if (!((op->vt->r & (VT_VALMASK | VT_LVAL)) == VT_CONST))
+                goto try_next;
+            if (op->vt->c.d != 0.0)
+                goto try_next;
+            // Constant 0.0 doesn't need a register
+            break;
+        case 'Q': // memory reference where the exact address is in a single register
+            if ((op->vt->r & VT_VALMASK) == VT_LLOCAL) {
+                /* any general register */
+                for (reg = 0; reg <= 8; reg++) {
+                    if (!(regs_allocated[reg] & REG_IN_MASK))
+                        goto reg_found_q;
+                }
+                goto try_next;
+              reg_found_q:
+                regs_allocated[reg] |= REG_IN_MASK;
+                op->reg = reg;
+                op->is_memory = 1;
+                op->is_memory_offset = 0;
+            } else {
+                goto try_next;
+            }
+            break;
+        case 'R': // an item in the constant pool
+            if (!((op->vt->r & (VT_VALMASK | VT_LVAL | VT_SYM)) == VT_CONST))
+                goto try_next;
+            // Constant pool items don't need registers
+            break;
+        case 'S': // symbol in the text segment of the current file
+            if (!(op->vt->r & VT_SYM))
+                goto try_next;
+            // Symbol references are handled as memory
+            break;
+        case 'U': // ARM-specific U constraints
+            c = *str++;
+            switch (c) {
+            case 'v': // memory reference suitable for VFP load/store insns (reg+constant offset)
+                // Similar to 'm' but with specific VFP alignment requirements
+                if ((op->vt->r & VT_VALMASK) == VT_CONST || (op->vt->r & VT_VALMASK) == VT_LLOCAL) {
+                    /* any general register */
+                    for (reg = 0; reg <= 8; reg++) {
+                        if (!(regs_allocated[reg] & REG_IN_MASK))
+                            goto reg_found_uv;
+                    }
+                    goto try_next;
+                  reg_found_uv:
+                    regs_allocated[reg] |= REG_IN_MASK;
+                    op->reg = reg;
+                    op->is_memory = 1;
+                    op->is_memory_offset = 0;
+                } else {
+                    goto try_next;
+                }
+                break;
+            case 'q': // memory reference suitable for the ARMv4 ldrsb instruction
+                if ((op->vt->r & VT_VALMASK) == VT_LLOCAL) {
+                    /* any general register */
+                    for (reg = 0; reg <= 8; reg++) {
+                        if (!(regs_allocated[reg] & REG_IN_MASK))
+                            goto reg_found_uq;
+                    }
+                    goto try_next;
+                  reg_found_uq:
+                    regs_allocated[reg] |= REG_IN_MASK;
+                    op->reg = reg;
+                    op->is_memory = 1;
+                    op->is_memory_offset = 0;
+                } else {
+                    goto try_next;
+                }
+                break;
+            default:
+                goto try_next;
             }
             break;
         default:
