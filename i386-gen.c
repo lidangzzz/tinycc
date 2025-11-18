@@ -393,6 +393,16 @@ ST_FUNC int gfunc_sret(CType *vt, int variadic, CType *ret, int *ret_align, int 
 #endif
 }
 
+/* Clean up FPU stack to ensure st(0) is empty for non-FP functions.
+   This is necessary to maintain compatibility with GCC and MSC which expect clean FPU state. */
+static void cleanup_fpu_stack_simple(void)
+{
+    /* Use FFREEP to mark st(0) as empty and pop it if it contains a value.
+       This ensures the FPU stack is clean without affecting the stack pointer
+       if the register is already empty. */
+    o(0xc0df); /*ffreep %st(0) - mark st(0) as empty and pop if non-empty */
+}
+
 /* Generate function call. The function address is pushed first, then
    all the parameters in call order. This functions pops all the
    parameters and the function address. */
@@ -615,6 +625,16 @@ ST_FUNC void gfunc_epilog(void)
 #endif
 
     o(0xc9); /* leave */
+
+    /* Clean up FPU stack to ensure st(0) is empty when function returns.
+       This fixes incompatibility with GCC and MSC which expect clean FPU state.
+       We only clean up if the function doesn't return a floating-point value. */
+    if ((func_vt.t & VT_BTYPE) != VT_FLOAT &&
+        (func_vt.t & VT_BTYPE) != VT_DOUBLE &&
+        (func_vt.t & VT_BTYPE) != VT_LDOUBLE) {
+        cleanup_fpu_stack_simple();
+    }
+
     if (func_ret_sub == 0) {
         o(0xc3); /* ret */
     } else {

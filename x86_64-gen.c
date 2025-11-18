@@ -1022,6 +1022,16 @@ void gfunc_epilog(void)
 #endif
 
     o(0xc9); /* leave */
+
+    /* Clean up FPU stack to ensure st(0) is empty when function returns.
+       This fixes incompatibility with GCC and MSC which expect clean FPU state.
+       On x86_64, only long double operations use the x87 FPU stack. */
+    if ((func_vt.t & VT_BTYPE) != VT_LDOUBLE) {
+        /* For non-long-double functions, ensure the x87 FPU stack is clean.
+           Use FFREEP to mark st(0) as empty and pop if non-empty. */
+        o(0xc0df); /*ffreep %st(0) - mark st(0) as empty and pop if non-empty */
+    }
+
     if (func_ret_sub == 0) {
         o(0xc3); /* ret */
     } else {
