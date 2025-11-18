@@ -362,7 +362,7 @@ static void gcall_or_jmp(int is_jmp)
     }
 }
 
-static const uint8_t fastcall_regs[3] = { TREG_EAX, TREG_EDX, TREG_ECX };
+static const uint8_t fastcall_regs[3] = { TREG_ECX, TREG_EDX, TREG_EAX };
 static const uint8_t fastcallw_regs[2] = { TREG_ECX, TREG_EDX };
 
 /* Return the number of registers needed to return the struct, or 0 if
@@ -399,7 +399,10 @@ ST_FUNC int gfunc_sret(CType *vt, int variadic, CType *ret, int *ret_align, int 
 ST_FUNC void gfunc_call(int nb_args)
 {
     int size, align, r, args_size, i, func_call;
+    int fastcall_nb_regs = 0;
+    const uint8_t *fastcall_regs_ptr = NULL;
     Sym *func_sym;
+    int arg_index, reg_arg_index;
 
 #ifdef CONFIG_TCC_BCHECK
     if (tcc_state->do_bounds_check)
@@ -408,72 +411,13 @@ ST_FUNC void gfunc_call(int nb_args)
 
     save_regs(nb_args + 1);
 
-    args_size = 0;
-    for(i = 0;i < nb_args; i++) {
-        if ((vtop->type.t & VT_BTYPE) == VT_STRUCT) {
-            size = type_size(&vtop->type, &align);
-            /* align to stack align size */
-            size = (size + 3) & ~3;
-            /* allocate the necessary size on stack */
-#ifdef TCC_TARGET_PE
-            if (size >= 4096) {
-                save_reg(TREG_EDX);
-                r = get_reg(RC_EAX);
-                oad(0x68, size); // push size
-                /* cannot call normal 'alloca' with bound checking */
-                gen_static_call(tok_alloc_const("__alloca"));
-                gadd_sp(4);
-            } else
-#endif
-            {
-                oad(0xec81, size); /* sub $xxx, %esp */
-                /* generate structure store */
-                r = get_reg(RC_INT);
-                o(0xe089 + (r << 8)); /* mov %esp, r */
-            }
-            vset(&vtop->type, r | VT_LVAL, 0);
-            vswap();
-            vstore();
-            args_size += size;
-        } else if (is_float(vtop->type.t)) {
-            gv(RC_FLOAT); /* only one float register */
-            if ((vtop->type.t & VT_BTYPE) == VT_FLOAT)
-                size = 4;
-            else if ((vtop->type.t & VT_BTYPE) == VT_DOUBLE)
-                size = 8;
-            else
-                size = 12;
-            oad(0xec81, size); /* sub $xxx, %esp */
-            if (size == 12)
-                o(0x7cdb);
-            else
-                o(0x5cd9 + size - 4); /* fstp[s|l] 0(%esp) */
-            g(0x24);
-            g(0x00);
-            args_size += size;
-        } else {
-            /* simple type (currently always same size) */
-            /* XXX: implicit cast ? */
-            r = gv(RC_INT);
-            if ((vtop->type.t & VT_BTYPE) == VT_LLONG) {
-                size = 8;
-                o(0x50 + vtop->r2); /* push r */
-            } else {
-                size = 4;
-            }
-            o(0x50 + r); /* push r */
-            args_size += size;
-        }
-        vtop--;
-    }
-
+    /* Get function info to determine fastcall requirements */
     func_sym = vtop->type.ref;
     func_call = func_sym->f.func_call;
-    /* fast call case */
+
+    /* Determine fastcall register usage */
     if ((func_call >= FUNC_FASTCALL1 && func_call <= FUNC_FASTCALL3) ||
         func_call == FUNC_FASTCALLW || func_call == FUNC_THISCALL) {
-        int fastcall_nb_regs;
-        const uint8_t *fastcall_regs_ptr;
         if (func_call == FUNC_FASTCALLW) {
             fastcall_regs_ptr = fastcallw_regs;
             fastcall_nb_regs = 2;
@@ -484,21 +428,121 @@ ST_FUNC void gfunc_call(int nb_args)
             fastcall_regs_ptr = fastcall_regs;
             fastcall_nb_regs = func_call - FUNC_FASTCALL1 + 1;
         }
-        for(i = 0;i < fastcall_nb_regs; i++) {
-            if (args_size <= 0)
-                break;
-            o(0x58 + fastcall_regs_ptr[i]); /* pop r */
-            /* XXX: incorrect for struct/floats */
-            args_size -= 4;
+    }
+
+    /* Process arguments in reverse order (right-to-left) as per cdecl convention */
+    args_size = 0;
+    reg_arg_index = 0;
+
+    /* Count how many arguments from the left can go in registers */
+    int left_reg_args = 0;
+    SValue *arg_ptr = vtop - nb_args;
+    for(i = 0; i < nb_args && left_reg_args < fastcall_nb_regs; i++) {
+        if (!((arg_ptr[i].type.t & VT_BTYPE) == VT_STRUCT ||
+              is_float(arg_ptr[i].type.t) ||
+              (arg_ptr[i].type.t & VT_BTYPE) == VT_LLONG)) {
+            left_reg_args++;
         }
     }
+
+    for(i = 0; i < nb_args; i++) {
+        int is_reg_arg = 0;
+
+        /* Current argument position from the left (0 = leftmost) */
+        int arg_pos_from_left = nb_args - 1 - i;
+
+        /* Check if this argument should be passed in a register */
+        if (arg_pos_from_left < left_reg_args) {
+            /* This is a leftmost argument that should go in register */
+            if (!((vtop->type.t & VT_BTYPE) == VT_STRUCT ||
+                  is_float(vtop->type.t) ||
+                  (vtop->type.t & VT_BTYPE) == VT_LLONG)) {
+                is_reg_arg = 1;
+            }
+        }
+
+        if (is_reg_arg) {
+            /* Pass argument in register */
+            r = gv(RC_INT);
+            /* Calculate which fastcall register to use based on position from left */
+            int reg_index = arg_pos_from_left;
+            /* Move to appropriate fastcall register */
+            if (r != fastcall_regs_ptr[reg_index]) {
+                o(0x89); /* mov */
+                gen_modrm(r, fastcall_regs_ptr[reg_index], VT_CONST, 0);
+            }
+            vtop--;
+        } else {
+            /* Pass argument on stack */
+            if ((vtop->type.t & VT_BTYPE) == VT_STRUCT) {
+                size = type_size(&vtop->type, &align);
+                /* align to stack align size */
+                size = (size + 3) & ~3;
+                /* allocate the necessary size on stack */
+#ifdef TCC_TARGET_PE
+                if (size >= 4096) {
+                    save_reg(TREG_EDX);
+                    r = get_reg(RC_EAX);
+                    oad(0x68, size); // push size
+                    /* cannot call normal 'alloca' with bound checking */
+                    gen_static_call(tok_alloc_const("__alloca"));
+                    gadd_sp(4);
+                } else
+#endif
+                {
+                    oad(0xec81, size); /* sub $xxx, %esp */
+                    /* generate structure store */
+                    r = get_reg(RC_INT);
+                    o(0xe089 + (r << 8)); /* mov %esp, r */
+                }
+                vset(&vtop->type, r | VT_LVAL, 0);
+                vswap();
+                vstore();
+                args_size += size;
+            } else if (is_float(vtop->type.t)) {
+                gv(RC_FLOAT); /* only one float register */
+                if ((vtop->type.t & VT_BTYPE) == VT_FLOAT)
+                    size = 4;
+                else if ((vtop->type.t & VT_BTYPE) == VT_DOUBLE)
+                    size = 8;
+                else
+                    size = 12;
+                oad(0xec81, size); /* sub $xxx, %esp */
+                if (size == 12)
+                    o(0x7cdb);
+                else
+                    o(0x5cd9 + size - 4); /* fstp[s|l] 0(%esp) */
+                g(0x24);
+                g(0x00);
+                args_size += size;
+            } else {
+                /* simple type (currently always same size) */
+                /* XXX: implicit cast ? */
+                r = gv(RC_INT);
+                if ((vtop->type.t & VT_BTYPE) == VT_LLONG) {
+                    size = 8;
+                    o(0x50 + vtop->r2); /* push r */
+                } else {
+                    size = 4;
+                }
+                o(0x50 + r); /* push r */
+                args_size += size;
+            }
+            vtop--;
+        }
+    }
+
 #if !defined(TCC_TARGET_PE) && !TARGETOS_FreeBSD || TARGETOS_OpenBSD
-    else if ((vtop->type.ref->type.t & VT_BTYPE) == VT_STRUCT)
+    if ((func_call >= FUNC_FASTCALL1 && func_call <= FUNC_FASTCALL3) &&
+        (vtop->type.ref->type.t & VT_BTYPE) == VT_STRUCT) {
+        /* For GCC fastcall with struct return, adjust stack */
         args_size -= 4;
+    }
 #endif
 
     gcall_or_jmp(0);
 
+    /* Clean up stack if needed */
     if (args_size && func_call != FUNC_STDCALL && func_call != FUNC_THISCALL && func_call != FUNC_FASTCALLW)
         gadd_sp(args_size);
     vtop--;
@@ -552,10 +596,23 @@ ST_FUNC void gfunc_prolog(Sym *func_sym)
 #else
     if ((func_vt.t & VT_BTYPE) == VT_STRUCT) {
 #endif
-        /* XXX: fastcall case ? */
-        func_vc = addr;
-        addr += 4;
-        param_index++;
+        /* For fastcall, try to pass struct return pointer in register */
+        if (fastcall_nb_regs > 0) {
+            /* Pass struct return pointer in first fastcall register */
+            func_vc = -4; /* Use special location to indicate register parameter */
+            loc -= 4;
+            o(0x89);     /* movl */
+            gen_modrm(fastcall_regs_ptr[0], VT_LOCAL, NULL, loc);
+            /* Adjust fastcall register usage since first register is used for return pointer */
+            fastcall_nb_regs--;
+            fastcall_regs_ptr++;
+            param_index++;
+        } else {
+            /* No register available, pass on stack */
+            func_vc = addr;
+            addr += 4;
+            param_index++;
+        }
     }
     /* define parameters */
     while ((sym = sym->next) != NULL) {
