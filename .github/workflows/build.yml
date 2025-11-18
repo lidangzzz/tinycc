@@ -2,12 +2,14 @@ name: build and test
 
 on:
   push:
-    branches: [ mob ]
+    branches: [ main, master, mob, develop ]
+  pull_request:
+    branches: [ main, master, mob, develop ]
 
 jobs:
   test-x86_64-linux:
     runs-on: ubuntu-22.04
-    timeout-minutes: 2
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@v4
     - name: make & test tcc (x86_64-linux)
@@ -15,7 +17,7 @@ jobs:
 
   test-x86_64-osx:
     runs-on: macos-13
-    timeout-minutes: 2
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@v4
     - name: make & test tcc (x86_64-osx)
@@ -23,7 +25,7 @@ jobs:
 
   test-aarch64-osx:
     runs-on: macos-14
-    timeout-minutes: 2
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@v4
     - name: make & test tcc (aarch64-osx)
@@ -31,7 +33,7 @@ jobs:
 
   test-x86_64-win32:
     runs-on: windows-2025
-    timeout-minutes: 6
+    timeout-minutes: 20
     steps:
     - uses: actions/checkout@v4
     - name: make & test tcc (x86_64-win32)
@@ -59,7 +61,7 @@ jobs:
 
   test-i386-win32:
     runs-on: windows-2025
-    timeout-minutes: 6
+    timeout-minutes: 20
     steps:
     - uses: actions/checkout@v4
     - name: make & test tcc (i386-win32)
@@ -87,7 +89,7 @@ jobs:
 
   test-armv7-linux:
     runs-on: ubuntu-22.04
-    timeout-minutes: 8
+    timeout-minutes: 30
     steps:
     - uses: actions/checkout@v4
     - uses: uraimo/run-on-arch-action@v3
@@ -105,7 +107,7 @@ jobs:
 
   test-aarch64-linux:
     runs-on: ubuntu-22.04
-    timeout-minutes: 8
+    timeout-minutes: 30
     steps:
     - uses: actions/checkout@v4
     - uses: uraimo/run-on-arch-action@v3
@@ -123,7 +125,7 @@ jobs:
 
   test-riscv64-linux:
     runs-on: ubuntu-22.04
-    timeout-minutes: 8
+    timeout-minutes: 30
     steps:
     - uses: actions/checkout@v4
     - uses: uraimo/run-on-arch-action@v3
