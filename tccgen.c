@@ -5814,9 +5814,11 @@ ST_FUNC void unary(void)
         break;
 
     case TOK_builtin_expect:
-	/* __builtin_expect is a no-op for now */
+	/* __builtin_expect(exp, c) returns exp unchanged */
 	parse_builtin_params(0, "ee");
+	/* Pop the expected value parameter (second argument) */
 	vpop();
+	/* The first expression remains on the stack as the return value */
         break;
     case TOK_builtin_types_compatible_p:
 	parse_builtin_params(0, "tt");
