@@ -746,7 +746,11 @@ struct TCCState {
     unsigned char symbolic; /* if true, resolve symbols in the current module first */
     unsigned char znodelete; /* Set DF_1_NODELETE in dynamic section */
     unsigned char filetype; /* file type for compilation (NONE,C,ASM) */
-    unsigned char optimize; /* only to #define __OPTIMIZE__ */
+    unsigned char optimize; /* optimization level: 0=none, 1=basic, 2=more */
+    unsigned char opt_dead_code; /* enable dead code elimination */
+    unsigned char opt_const_prop; /* enable constant propagation */
+    unsigned char opt_inline; /* enable function inlining */
+    unsigned char opt_peephole; /* enable peephole optimizations */
     unsigned char option_pthread; /* -pthread option */
     unsigned char enable_new_dtags; /* -Wl,--enable-new-dtags */
     unsigned int  cversion; /* supported C ISO version, 199901 (the default), 201112, ... */

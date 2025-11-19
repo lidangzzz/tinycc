@@ -2151,7 +2151,23 @@ PUB_FUNC int tcc_parse_args(TCCState *s, int *pargc, char ***pargv)
             s->filetype = x | (s->filetype & ~AFF_TYPE_MASK);
             break;
         case TCC_OPTION_O:
-            s->optimize = isnum(optarg[0]) ? optarg[0]-'0' : 1 /* -O -Os */;
+            if (optarg[0] == 's' || optarg[0] == 'S') {
+                s->optimize = 1; /* -Os maps to -O1 */
+            } else if (isnum(optarg[0])) {
+                int level = optarg[0] - '0';
+                s->optimize = (level <= 2) ? level : 2; /* Cap at -O2 for now */
+            } else {
+                s->optimize = 1; /* -O maps to -O1 */
+            }
+            /* Configure optimization flags based on level */
+            if (s->optimize >= 1) {
+                s->opt_dead_code = 1;
+                s->opt_const_prop = 1;
+                s->opt_peephole = 1;
+            }
+            if (s->optimize >= 2) {
+                s->opt_inline = 1;
+            }
             break;
 #if defined TCC_TARGET_MACHO
         case TCC_OPTION_dynamiclib:
